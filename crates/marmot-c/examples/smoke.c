@@ -53,6 +53,9 @@ _Static_assert(MARMOT_BACKGROUND_BACKUP_OUTCOME_FINISHED_ATTEMPT == 1, "backup a
 _Static_assert(MARMOT_ONBOARDING_CREATE_MISSING_INBOX_LIST == 1, "auto-inbox onboarding flag ABI value");
 _Static_assert(MARMOT_ONBOARDING_PASS_DEVICE_NOTICE_WHEN_NONE_FOUND == 2, "device-notice onboarding flag ABI value");
 _Static_assert(MARMOT_REFERENCE_DECODE_ERROR_MALFORMED == 0, "malformed reference reason ABI value");
+_Static_assert(MARMOT_REFERENCE_CONTEXT_IDENTITY == 0, "identity context ABI value");
+_Static_assert(MARMOT_REFERENCE_CONTEXT_EVENT == 1, "event context ABI value");
+_Static_assert(MARMOT_REFERENCE_CONTEXT_PROSE == 2, "prose context ABI value");
 _Static_assert(MARMOT_STATUS_REFERENCE_UNREPRESENTABLE == 136, "unrepresentable reference status ABI value");
 
 static int failures = 0;
@@ -224,12 +227,13 @@ int main(int argc, char **argv) {
     /* ---- reference decoding (no client) ------------------------------- */
     /* marmot_decode_reference decodes one Nostr reference token for one
      * context with no client, account or runtime at all. Prose
-     * (discriminant 2) resolves explicit family references only. */
+     * (MARMOT_REFERENCE_CONTEXT_PROSE) resolves explicit family references
+     * only. */
     MarmotDecodedReference *decoded = NULL;
     MarmotReferenceDecodeError reason = MARMOT_REFERENCE_DECODE_ERROR_SECRET_REJECTED;
     st = marmot_decode_reference(
         "note1pek4cje69yvq7rndt39n52gcpu8x6hzt8g53srcwd4wykw3frq8sw5t3zk",
-        2 /* MarmotReferenceContext::Prose */, &decoded, &reason);
+        MARMOT_REFERENCE_CONTEXT_PROSE, &decoded, &reason);
     check(st == MARMOT_STATUS_OK && decoded != NULL, "note decodes under Prose");
     if (decoded != NULL) {
         check(decoded->target.tag == MARMOT_REFERENCE_TARGET_EVENT, "note target tag");
@@ -250,7 +254,7 @@ int main(int argc, char **argv) {
     reason = MARMOT_REFERENCE_DECODE_ERROR_SECRET_REJECTED;
     st = marmot_decode_reference(
         "3bf0c63fcb93463435af6a2e9c8d6b7d8f3f3f3c8e7e7e7e7e7e7e7e7e7e7e7e",
-        2 /* MarmotReferenceContext::Prose */, &decoded, &reason);
+        MARMOT_REFERENCE_CONTEXT_PROSE, &decoded, &reason);
     check(st == MARMOT_STATUS_OK && decoded == NULL &&
               reason == MARMOT_REFERENCE_DECODE_ERROR_MALFORMED,
           "bare hex under Prose fails bounded as Malformed");
@@ -264,7 +268,7 @@ int main(int argc, char **argv) {
     reason = MARMOT_REFERENCE_DECODE_ERROR_SECRET_REJECTED;
     st = marmot_decode_reference(
         "naddr1qqrhqctrdvqz6vgzyqalp33lewf5vdp44a4za8yddd7c70el8j88uln70el8uln70el8uqcyqqq82lsfgwmhf",
-        2 /* MarmotReferenceContext::Prose */, &decoded, &reason);
+        MARMOT_REFERENCE_CONTEXT_PROSE, &decoded, &reason);
     check(st == MARMOT_STATUS_REFERENCE_UNREPRESENTABLE && decoded == NULL &&
               reason == MARMOT_REFERENCE_DECODE_ERROR_SECRET_REJECTED,
           "an naddr identifier with a U+0000 is refused unaltered");

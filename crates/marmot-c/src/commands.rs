@@ -5057,8 +5057,8 @@ mod nostr_verification_tests {
 /// value is `MARMOT_STATUS_INVALID_ARGUMENT`. A reference that decodes but
 /// whose target or a hint carries a U+0000 byte — a NUL-terminated C
 /// string cannot hold it unaltered — returns
-/// `MARMOT_STATUS_REFERENCE_UNREPRESENTABLE` and writes nothing; the
-/// uniffi surface is unaffected.
+/// `MARMOT_STATUS_REFERENCE_UNREPRESENTABLE`, sets `*out` to NULL, and
+/// leaves `*out_reason` unchanged; the uniffi surface is unaffected.
 ///
 /// # Safety
 /// `reference` must be a valid NUL-terminated UTF-8 string (borrowed,
