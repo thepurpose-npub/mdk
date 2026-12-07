@@ -13,315 +13,62 @@ pub fn decode_reference(
 
 #[cfg(test)]
 mod tests {
-    use nostr::nips::nip01::Coordinate;
-    use nostr::nips::nip19::{Nip19Event, Nip19Profile, ToBech32};
-    use nostr::prelude::{EventId, Keys, Kind, PublicKey, RelayUrl};
+    use super::decode_reference;
+    use crate::conversions::{ReferenceContextFfi, ReferenceDecodeErrorFfi, ReferenceTargetFfi};
 
-    use super::*;
-    use crate::conversions::ReferenceTargetFfi;
-
-    const ACCOUNT_ID_HEX: &str = "3bf0c63fcb93463435af6a2e9c8d6b7d8f3f3f3c8e7e7e7e7e7e7e7e7e7e7e7e";
-    // A distinct 32-byte hex id: bare, it is both a public key and an event
-    // id, which is exactly the ambiguity the prose context must reject.
-    const EVENT_ID_HEX: &str = "0e6d5c4b3a29180f0e6d5c4b3a29180f0e6d5c4b3a29180f0e6d5c4b3a29180f";
-    const PACK_KIND: u16 = 30078;
-
-    fn account_key() -> PublicKey {
-        PublicKey::from_hex(ACCOUNT_ID_HEX).unwrap()
-    }
-
-    fn npub() -> String {
-        account_key().to_bech32().unwrap()
-    }
-
-    fn nprofile(relays: &[RelayUrl]) -> String {
-        Nip19Profile::new(account_key(), relays.iter().cloned())
-            .to_bech32()
-            .unwrap()
-    }
-
-    fn note() -> String {
-        EventId::from_hex(EVENT_ID_HEX)
-            .unwrap()
-            .to_bech32()
-            .unwrap()
-    }
-
-    fn nevent() -> String {
-        Nip19Event::new(EventId::from_hex(EVENT_ID_HEX).unwrap())
-            .author(account_key())
-            .kind(Kind::TextNote)
-            .relays([RelayUrl::parse("wss://relay.example").unwrap()])
-            .to_bech32()
-            .unwrap()
-    }
-
-    fn naddr() -> String {
-        Coordinate {
-            kind: Kind::Custom(PACK_KIND),
-            public_key: account_key(),
-            identifier: "pack-1".to_owned(),
-        }
-        .to_bech32()
-        .unwrap()
-    }
-
-    fn nsec() -> String {
-        Keys::generate().secret_key().to_bech32().unwrap()
-    }
-
-    fn expected_coordinate() -> ReferenceTargetFfi {
-        ReferenceTargetFfi::Coordinate {
-            kind: PACK_KIND,
-            author_hex: ACCOUNT_ID_HEX.to_owned(),
-            d: "pack-1".to_owned(),
-        }
-    }
-
-    fn decode_failure_reason(
-        reference: &str,
-        context: ReferenceContextFfi,
-    ) -> ReferenceDecodeErrorFfi {
-        decode_reference(reference.to_owned(), context)
-            .expect_err("bounded reference-decode reason expected")
-    }
-
+    /// Wiring coverage through the exported command: one context per family,
+    /// plus the NUL-carrying coordinate the C boundary refuses and this
+    /// surface carries losslessly. The full parser matrix lives in
+    /// `nostr-directory/src/reference.rs`; the conversion layer is tested in
+    /// `conversions/reference.rs`.
     #[test]
-    fn identity_context_decodes_hex_npub_and_nprofile_with_hints() {
-        // Bare hex is an identity family: the same 32 bytes an event context
-        // reads as an event id, the identity context reads as a public key.
-        let decoded =
-            decode_reference(ACCOUNT_ID_HEX.to_owned(), ReferenceContextFfi::Identity).unwrap();
-        assert_eq!(
-            decoded.target,
-            ReferenceTargetFfi::Identity {
-                public_key_hex: ACCOUNT_ID_HEX.to_owned()
-            }
-        );
+    fn decode_reference_wiring_covers_every_context() {
+        // Identity: an npub decodes to the identity target.
+        let identity = decode_reference(
+            "npub14f8usejl26twx0dhuxjh9cas7keav9vr0v8nvtwtrjqx3vycc76qqh9nsy".into(),
+            ReferenceContextFfi::Identity,
+        )
+        .expect("an npub decodes under the identity context");
         assert!(
-            decoded.relay_hints.is_empty()
-                && decoded.author_hint.is_none()
-                && decoded.kind_hint.is_none()
+            matches!(identity.target, ReferenceTargetFfi::Identity { .. }),
+            "the identity target crosses the binding"
         );
 
-        let npub = npub();
-        for reference in [npub.clone(), format!("nostr:{npub}")] {
-            let decoded = decode_reference(reference.clone(), ReferenceContextFfi::Identity)
-                .unwrap_or_else(|_| panic!("{reference} should decode"));
-            assert_eq!(
-                decoded.target,
-                ReferenceTargetFfi::Identity {
-                    public_key_hex: ACCOUNT_ID_HEX.to_owned()
-                },
-                "{reference}"
-            );
-        }
-
-        // The #2980 review rounds pinned nprofile relay-hint preservation and
-        // case-insensitive nprofile handling: every spelling keeps the hints.
-        let relays = vec![
-            RelayUrl::parse("wss://relay.a.example").unwrap(),
-            RelayUrl::parse("wss://relay.b.example").unwrap(),
-        ];
-        let expected_hints: Vec<String> = relays.iter().map(|relay| relay.to_string()).collect();
-        let profile = nprofile(&relays);
-        for reference in [
-            profile.clone(),
-            format!("nostr:{profile}"),
-            profile.to_ascii_uppercase(),
-            format!("nostr:{}", profile.to_ascii_uppercase()),
-        ] {
-            let decoded = decode_reference(reference.clone(), ReferenceContextFfi::Identity)
-                .unwrap_or_else(|_| panic!("{reference} should decode"));
-            assert_eq!(
-                decoded.target,
-                ReferenceTargetFfi::Identity {
-                    public_key_hex: ACCOUNT_ID_HEX.to_owned()
-                },
-                "{reference}"
-            );
-            assert_eq!(decoded.relay_hints, expected_hints, "{reference}");
-            assert!(
-                decoded.author_hint.is_none() && decoded.kind_hint.is_none(),
-                "{reference}"
-            );
-        }
-
-        // Non-identity families fold into Malformed for identity.
-        assert_eq!(
-            decode_failure_reason(&note(), ReferenceContextFfi::Identity),
-            ReferenceDecodeErrorFfi::Malformed
+        // Event: a bare hex id decodes to the event target.
+        let event = decode_reference(
+            "0e6d5c4b3a29180f0e6d5c4b3a29180f0e6d5c4b3a29180f0e6d5c4b3a29180f".into(),
+            ReferenceContextFfi::Event,
+        )
+        .expect("bare hex decodes under the event context");
+        assert!(
+            matches!(event.target, ReferenceTargetFfi::Event { .. }),
+            "the event target crosses the binding"
         );
 
-        // A `nostr:`-wrapped hex token is not an identity spelling: the key
-        // parser reads bare hex only, and the nprofile fallback behind it
-        // requires bech32 after stripping the prefix. Pinned because the
-        // docs promise it (the account parser itself is out of scope here).
-        assert_eq!(
-            decode_failure_reason(
-                &format!("nostr:{EVENT_ID_HEX}"),
-                ReferenceContextFfi::Identity
-            ),
-            ReferenceDecodeErrorFfi::Malformed
+        // Prose: an `naddr` whose identifier carries a U+0000 crosses the
+        // uniffi boundary byte-for-byte — the C boundary refuses this input
+        // (marmot-c command test), the uniffi surface carries it losslessly.
+        let nul = decode_reference(
+            "naddr1qqrhqctrdvqz6vgzyqalp33lewf5vdp44a4za8yddd7c70el8j88uln70el8uln70el8uqcyqqq82lsfgwmhf"
+                .into(),
+            ReferenceContextFfi::Prose,
+        )
+        .expect("the shared decoder admits the NUL-carrying coordinate");
+        let ReferenceTargetFfi::Coordinate { d, .. } = nul.target else {
+            panic!("coordinate target expected, got {:?}", nul.target);
+        };
+        assert_eq!(d, "pack\u{0}-1", "the identifier crosses unaltered");
+
+        // Bounded failure: bare hex under Prose is ambiguous, and the reason
+        // crosses as the typed FFI discriminant.
+        let err = decode_reference(
+            "0e6d5c4b3a29180f0e6d5c4b3a29180f0e6d5c4b3a29180f0e6d5c4b3a29180f".into(),
+            ReferenceContextFfi::Prose,
+        )
+        .expect_err("bare hex under prose is a bounded failure");
+        assert!(
+            matches!(err, ReferenceDecodeErrorFfi::Malformed),
+            "the bounded reason crosses as its own discriminant"
         );
-    }
-
-    #[test]
-    fn event_context_decodes_hex_note_nevent_and_naddr() {
-        for reference in [EVENT_ID_HEX.to_owned(), note(), format!("nostr:{}", note())] {
-            let decoded = decode_reference(reference.clone(), ReferenceContextFfi::Event)
-                .unwrap_or_else(|_| panic!("{reference} should decode"));
-            assert_eq!(
-                decoded.target,
-                ReferenceTargetFfi::Event {
-                    event_id_hex: EVENT_ID_HEX.to_owned()
-                },
-                "{reference}"
-            );
-            assert!(
-                decoded.relay_hints.is_empty()
-                    && decoded.author_hint.is_none()
-                    && decoded.kind_hint.is_none(),
-                "{reference}"
-            );
-        }
-
-        // An nevent's author, kind and relay TLVs travel into the decoded
-        // record in every form; downstream adapters may ignore the hints,
-        // the binding may not drop them.
-        let relay = RelayUrl::parse("wss://relay.example").unwrap();
-        let nevent_ref = nevent();
-        for reference in [nevent_ref.clone(), format!("nostr:{nevent_ref}")] {
-            let decoded = decode_reference(reference.clone(), ReferenceContextFfi::Event)
-                .unwrap_or_else(|_| panic!("{reference} should decode"));
-            assert_eq!(
-                decoded.target,
-                ReferenceTargetFfi::Event {
-                    event_id_hex: EVENT_ID_HEX.to_owned()
-                },
-                "{reference}"
-            );
-            assert_eq!(decoded.relay_hints, vec![relay.to_string()], "{reference}");
-            assert_eq!(
-                decoded.author_hint.as_deref(),
-                Some(ACCOUNT_ID_HEX),
-                "{reference}"
-            );
-            assert_eq!(
-                decoded.kind_hint,
-                Some(Kind::TextNote.as_u16()),
-                "{reference}"
-            );
-        }
-
-        let naddr_ref = naddr();
-        for reference in [naddr_ref.clone(), format!("nostr:{naddr_ref}")] {
-            let decoded = decode_reference(reference.clone(), ReferenceContextFfi::Event)
-                .unwrap_or_else(|_| panic!("{reference} should decode"));
-            assert_eq!(decoded.target, expected_coordinate(), "{reference}");
-        }
-
-        // Identity families are unsupported for events.
-        assert_eq!(
-            decode_failure_reason(&npub(), ReferenceContextFfi::Event),
-            ReferenceDecodeErrorFfi::UnsupportedFamily
-        );
-        assert_eq!(
-            decode_failure_reason(&nprofile(&[]), ReferenceContextFfi::Event),
-            ReferenceDecodeErrorFfi::UnsupportedFamily
-        );
-    }
-
-    #[test]
-    fn prose_context_accepts_explicit_families_and_rejects_bare_hex() {
-        let profile = nprofile(&[]);
-        for reference in [npub(), profile, note(), nevent(), naddr()] {
-            for token in [reference.clone(), format!("nostr:{reference}")] {
-                assert!(
-                    decode_reference(token.clone(), ReferenceContextFfi::Prose).is_ok(),
-                    "{token} should decode"
-                );
-            }
-        }
-        // Bare hex is ambiguous in prose: a bare 32 bytes is both an event id
-        // and a public key, so every spelling stays malformed.
-        for hex in [ACCOUNT_ID_HEX, EVENT_ID_HEX] {
-            assert_eq!(
-                decode_failure_reason(hex, ReferenceContextFfi::Prose),
-                ReferenceDecodeErrorFfi::Malformed
-            );
-            assert_eq!(
-                decode_failure_reason(&format!("nostr:{hex}"), ReferenceContextFfi::Prose),
-                ReferenceDecodeErrorFfi::Malformed
-            );
-        }
-    }
-
-    #[test]
-    fn secret_references_are_never_resolved_on_any_context() {
-        let nsec = nsec();
-        // The identity context speaks only hex/npub/nprofile, so an nsec is
-        // malformed there; the event and prose contexts decode far enough to
-        // name the secret under its own reason.
-        assert_eq!(
-            decode_failure_reason(&nsec, ReferenceContextFfi::Identity),
-            ReferenceDecodeErrorFfi::Malformed
-        );
-        for context in [ReferenceContextFfi::Event, ReferenceContextFfi::Prose] {
-            assert_eq!(
-                decode_failure_reason(&nsec, context),
-                ReferenceDecodeErrorFfi::SecretRejected
-            );
-        }
-    }
-
-    #[test]
-    fn bounded_failures_stay_reasons_and_never_echo_the_input() {
-        let nsec = nsec();
-        for (reference, context, expected) in [
-            (
-                "not-a-reference".to_owned(),
-                ReferenceContextFfi::Identity,
-                ReferenceDecodeErrorFfi::Malformed,
-            ),
-            (
-                String::new(),
-                ReferenceContextFfi::Event,
-                ReferenceDecodeErrorFfi::Malformed,
-            ),
-            (
-                String::new(),
-                ReferenceContextFfi::Prose,
-                ReferenceDecodeErrorFfi::Malformed,
-            ),
-            (
-                ACCOUNT_ID_HEX.to_owned(),
-                ReferenceContextFfi::Prose,
-                ReferenceDecodeErrorFfi::Malformed,
-            ),
-            (
-                npub(),
-                ReferenceContextFfi::Event,
-                ReferenceDecodeErrorFfi::UnsupportedFamily,
-            ),
-            (
-                nsec.clone(),
-                ReferenceContextFfi::Event,
-                ReferenceDecodeErrorFfi::SecretRejected,
-            ),
-        ] {
-            let failure = decode_reference(reference.clone(), context)
-                .expect_err("every row above must fail");
-            assert_eq!(failure, expected, "{reference} under {context:?}");
-            // The failure is a fixed bounded label per reason: the message
-            // cannot name the reference material it rejected, so even an
-            // `nsec` never re-enters an error.
-            if !reference.is_empty() {
-                assert!(
-                    !failure.to_string().contains(reference.as_str()),
-                    "bounded errors never echo input: {failure}"
-                );
-            }
-        }
     }
 }

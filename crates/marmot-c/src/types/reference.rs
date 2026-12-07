@@ -117,26 +117,36 @@ c_mirror! {
 }
 
 impl MarmotDecodedReference {
-    /// The single production conversion for this mirror: every untrusted
-    /// string that crosses as a NUL-terminated C string is validated
-    /// first, so a coordinate identifier or hint that could not cross
-    /// unaltered is refused (`Err` names the field) instead of silently
-    /// reporting different bytes on the C side. Validation reads before
-    /// any allocation, so a refusal frees nothing.
+    /// The single production conversion for this mirror: the target's
+    /// strings are validated first, so a target field that could not cross
+    /// as a NUL-terminated C string unaltered is refused (`Err` names the
+    /// field) instead of silently reporting different bytes on the C side.
+    /// Keys and event ids cross as lowercase hex, so a coordinate's `d` is
+    /// the target field that can actually carry a U+0000; every target
+    /// string is checked because this mirror owns the boundary rather than
+    /// trusting the conversion's current shapes. The hints need no check:
+    /// relay hints are WHATWG-serialized relay URLs (C0 controls
+    /// percent-encode in the path, NUL hosts are refused at parse) and the
+    /// author hint is lowercase hex. Validation reads before any
+    /// allocation, so a refusal frees nothing.
     ///
-    /// The generated `From` impl stays for tests; production callers must
-    /// not bypass this check.
+    /// The generated `From` impl is the raw field conversion; `try_from_ffi`
+    /// runs it after validation. Call `try_from_ffi` — never `From` directly —
+    /// so the NUL check cannot be bypassed.
     pub(crate) fn try_from_ffi(value: DecodedReferenceFfi) -> Result<Self, &'static str> {
         ensure_crossable(&value)?;
         Ok(Self::from(value))
     }
 }
 
-/// Reject a decoded reference whose untrusted strings cannot cross the
-/// C ABI as NUL-terminated strings without altering bytes. The uniffi
-/// surface carries them losslessly; this boundary refuses them rather
-/// than letting `owned_c_string` strip a U+0000 and hand back a different
-/// coordinate or hint.
+/// Reject a decoded reference whose target strings cannot cross the C ABI
+/// as NUL-terminated strings without altering bytes. The uniffi surface
+/// carries the whole record losslessly; this boundary refuses a U+0000
+/// target rather than letting `owned_c_string` strip one and hand back a
+/// different coordinate. The hints are structurally NUL-free — relay
+/// hints are WHATWG-serialized relay URLs (C0 controls percent-encode in
+/// the path, NUL hosts are refused at parse) and the author hint is
+/// lowercase hex — so only the target fields need the check.
 fn ensure_crossable(value: &DecodedReferenceFfi) -> Result<(), &'static str> {
     match &value.target {
         ReferenceTargetFfi::Identity { public_key_hex } => {
@@ -149,12 +159,6 @@ fn ensure_crossable(value: &DecodedReferenceFfi) -> Result<(), &'static str> {
             ensure_nul_free(author_hex, "author_hex")?;
             ensure_nul_free(d, "d")?;
         }
-    }
-    for hint in &value.relay_hints {
-        ensure_nul_free(hint, "relay_hints")?;
-    }
-    if let Some(author) = &value.author_hint {
-        ensure_nul_free(author, "author_hint")?;
     }
     Ok(())
 }
@@ -324,17 +328,8 @@ mod tests {
             field, "d",
             "the refusal names the field it cannot represent"
         );
-        let mut nul_in_hint = coordinate("pack-1");
-        nul_in_hint.relay_hints = vec!["wss://relay.example/pack\u{0}-1".to_owned()];
-        let Err(field) = MarmotDecodedReference::try_from_ffi(nul_in_hint) else {
-            panic!("a NUL in a relay hint must be refused");
-        };
-        assert_eq!(
-            field, "relay_hints",
-            "the refusal names the field it cannot represent"
-        );
         // The same coordinate without the NUL crosses intact, and the
-        // refusals above allocated nothing to free.
+        // refusal above allocated nothing to free.
         let mut decoded = MarmotDecodedReference::try_from_ffi(coordinate("pack-1"))
             .expect("a NUL-free coordinate crosses");
         unsafe {

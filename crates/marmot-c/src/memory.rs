@@ -97,12 +97,13 @@ fn note_free() {
 ///
 /// The typed DTO surfaces never produce interior NUL bytes; if one ever
 /// appears (a bug upstream of this helper) it is stripped rather than
-/// truncating the payload or panicking across the boundary. That net is
-/// safe only where the bytes are typed surface data, never untrusted
-/// payload: a surface that carries untrusted strings (e.g. a decoded
-/// reference's `d` and hints) must validate before converting and reject
-/// what a NUL-terminated C string cannot carry unaltered — see
-/// `types/reference.rs`.
+/// truncating the payload or panicking across the boundary. That strip is
+/// safe where it cannot change what a record identifies: identity-bearing
+/// strings (a coordinate's `d`, key/id hex) must validate before
+/// converting and reject what a NUL-terminated C string cannot carry
+/// unaltered — see `types/reference.rs`. Untrusted display text (message
+/// plaintext across events, markdown and lists) tolerates the strip: a
+/// dropped glyph is lossy output, never a different identity.
 pub(crate) fn owned_c_string(value: String) -> *mut c_char {
     let cstring = CString::new(value).unwrap_or_else(|err| {
         let mut bytes = err.into_vec();

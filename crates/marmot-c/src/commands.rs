@@ -5055,10 +5055,13 @@ mod nostr_verification_tests {
 /// the reason. `out_reason` is written only for that case. `context` is a
 /// `MarmotReferenceContext` discriminant as `uint32_t`; an out-of-range
 /// value is `MARMOT_STATUS_INVALID_ARGUMENT`. A reference that decodes but
-/// whose target or a hint carries a U+0000 byte — a NUL-terminated C
-/// string cannot hold it unaltered — returns
-/// `MARMOT_STATUS_REFERENCE_UNREPRESENTABLE`, sets `*out` to NULL, and
-/// leaves `*out_reason` unchanged; the uniffi surface is unaffected.
+/// whose target carries a U+0000 byte — which a NUL-terminated C string
+/// cannot hold unaltered — returns `MARMOT_STATUS_REFERENCE_UNREPRESENTABLE`
+/// (136), sets `*out` to NULL, and leaves `*out_reason` unchanged, instead
+/// of silently altering the identifier; the uniffi surface is unaffected.
+/// The hints cannot carry a U+0000: relay hints are WHATWG-serialized relay
+/// URLs (C0 controls percent-encode in the path, NUL hosts are refused at
+/// parse) and the author hint is lowercase hex.
 ///
 /// # Safety
 /// `reference` must be a valid NUL-terminated UTF-8 string (borrowed,
@@ -5171,7 +5174,6 @@ mod reference_decode_tests {
             );
             assert!(out.is_null());
             assert_eq!(reason, MarmotReferenceDecodeError::Malformed);
-            // A family the context does not accept keeps its own reason.
             assert_eq!(
                 marmot_decode_reference(
                     hex.as_ptr(),
@@ -5189,6 +5191,31 @@ mod reference_decode_tests {
                 std::ffi::CStr::from_ptr(*event_id_hex).to_str().unwrap(),
                 hex.to_str().unwrap(),
                 "the event id echoes the bare hex input as lowercase hex"
+            );
+
+            // A family the context does not accept keeps its own reason: an
+            // npub under the event context is a bounded `UnsupportedFamily`,
+            // not a status error and not a bare `Malformed`.
+            let npub =
+                CString::new("npub14f8usejl26twx0dhuxjh9cas7keav9vr0v8nvtwtrjqx3vycc76qqh9nsy")
+                    .unwrap();
+            let mut family_out: *mut MarmotDecodedReference = std::ptr::null_mut();
+            let mut family_reason = MarmotReferenceDecodeError::Malformed;
+            assert_eq!(
+                marmot_decode_reference(
+                    npub.as_ptr(),
+                    MarmotReferenceContext::Event as u32,
+                    &mut family_out,
+                    &mut family_reason
+                ),
+                MarmotStatus::Ok,
+                "a bounded family gap is not a status error"
+            );
+            assert!(family_out.is_null(), "no result on a bounded failure");
+            assert_eq!(
+                family_reason,
+                MarmotReferenceDecodeError::UnsupportedFamily,
+                "the reason crosses as its own discriminant"
             );
             marmot_decoded_reference_free(out);
         }

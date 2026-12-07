@@ -1,13 +1,14 @@
 import Foundation
 
 // Host-smoke decode checks for the generated reference binding (mdk#2362).
-// The parser matrix stays in Rust (generated_reference_binding.rs); here the
-// same three checks run through the generated Swift surface a real host
-// calls. decodeReference is a pure decoder, so no client, account or relay is
-// touched and the smoke runs offline.
+// The parser matrix stays in Rust (the shared decoder in
+// nostr-directory/src/reference.rs); here the checks that exercise the
+// generated Swift surface a real host calls run offline — decodeReference
+// is a pure decoder, so no client, account or relay is touched.
 //
-// The tokens are the SDK-built fixtures the Rust binding test pins (the
-// nostr SDK's TLV order is authoritative; never hand-roll bech32 here).
+// The tokens are the SDK-built fixtures the C smoke and the marmot-c command
+// test pin (the nostr SDK's TLV order is authoritative; never hand-roll
+// bech32 here).
 @main
 struct ReferenceSmoke {
     static func main() throws {
@@ -50,6 +51,23 @@ struct ReferenceSmoke {
             } catch ReferenceDecodeErrorFfi.Malformed {
             }
         }
+
+        // The uniffi surface is lossless where the C ABI refuses: an `naddr`
+        // whose identifier carries a U+0000 (d = "pack\0-1", the same
+        // SDK-built token smoke.c and the marmot-c command test pin) decodes
+        // with those bytes intact, so a host language sees the coordinate
+        // the encoder named.
+        let nulNaddr =
+            "naddr1qqrhqctrdvqz6vgzyqalp33lewf5vdp44a4za8yddd7c70el8j88uln70el8uln70el8uqcyqqq82lsfgwmhf"
+        let fromNulNaddr = try decodeReference(reference: nulNaddr, context: .prose)
+        guard case .coordinate(let nulKind, let nulAuthorHex, let nulD) = fromNulNaddr.target else {
+            preconditionFailure(
+                "the naddr must decode to the coordinate target, got \(fromNulNaddr.target)"
+            )
+        }
+        precondition(nulKind == 30078, "the coordinate kind crosses as its integer value")
+        precondition(nulAuthorHex == accountIdHex, "the coordinate author crosses as lowercase hex")
+        precondition(nulD == "pack\u{0}-1", "the identifier crosses the generated binding byte-for-byte")
 
         print("Swift reference decode smoke passed")
     }

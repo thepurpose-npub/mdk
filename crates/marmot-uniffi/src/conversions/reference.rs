@@ -26,8 +26,9 @@ pub enum ReferenceContextFfi {
 }
 
 // A new FFI context variant fails this build until mirrored here, by design
-// (exhaustive match); a new domain-side variant is caught by the exhaustive
-// match in the reverse impl below.
+// (exhaustive match). Domain-side `ReferenceContext` variants are additive in
+// the shared decoder and stay unreachable through this binding until an FFI
+// mirror is added — this direction is the only context conversion.
 impl From<ReferenceContextFfi> for ReferenceContext {
     fn from(value: ReferenceContextFfi) -> Self {
         match value {
